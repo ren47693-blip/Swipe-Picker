@@ -1,5 +1,6 @@
 const ctx = () => SillyTavern.getContext();
-let dlg, list, query, onlyStar, onlyNew, allFloors, tagBar, picked = [];
+let dlg, list, query, onlyStar, onlyNew, allFloors, tagBar, delBtn;
+const picked = new Set(); // 勾选待删除的分支：“楼层:序号”
 
 // 只有最后一条消息可以切换分支
 function target() {
@@ -38,6 +39,8 @@ function entries(all = allFloors.checked) {
         return m.swipes.map((_, i) => ({ f, m, i, key: keyOf(f, m, i), text: textOf(m, i) }));
     });
 }
+const posOf = it => `${it.f}:${it.i}`;
+const countPicked = () => { delBtn.textContent = `删除勾选（${picked.size}）`; delBtn.disabled = !picked.size; };
 const title = it => `${it.f} 楼 #${it.i + 1}`;
 const isLast = it => it.f === ctx().chat.length - 1;
 
@@ -102,19 +105,6 @@ async function editNote(it) {
     render();
 }
 
-function compare() {
-    list.replaceChildren(el('button', '← 返回列表', 'sn-back', () => { picked = []; render(); }));
-    const grid = el('div', '', 'sn-compare');
-    for (const it of picked) {
-        markRead(it);
-        const col = el('div');
-        col.append(el('b', title(it)), el('button', isLast(it) ? '跳转' : '定位', '', () => go(it)),
-            el('div', it.text, 'sn-text'));
-        grid.append(col);
-    }
-    list.append(grid);
-}
-
 function card(it, q) {
     const current = it.i === it.m.swipe_id;
     const note = notes()[it.key];
@@ -142,14 +132,21 @@ function card(it, q) {
             render();
         }),
         el('button', '备注', '', () => editNote(it)),
-        el('button', picked.some(p => p.f === it.f && p.i === it.i) ? '已选' : '对比', '', () => {
-            const at = picked.findIndex(p => p.f === it.f && p.i === it.i);
-            if (at >= 0) picked.splice(at, 1); else picked.push(it);
-            if (picked.length === 2) compare(); else render();
-        }),
         el('button', isLast(it) ? '跳转' : '定位', '', () => go(it)));
     const item = el('div', '', current && isLast(it) ? 'sn-item cur' : 'sn-item');
-    item.append(head);
+    const box = el('input');
+    box.type = 'checkbox';
+    box.checked = picked.has(posOf(it));
+    box.disabled = current; // 当前分支不能删
+    box.onchange = () => {
+        if (box.checked) picked.add(posOf(it)); else picked.delete(posOf(it));
+        item.classList.toggle('picked', box.checked);
+        countPicked();
+    };
+    const pick = el('label', current ? '当前分支不能删' : '勾选删除', 'sn-pick');
+    pick.prepend(box);
+    if (box.checked) item.classList.add('picked');
+    item.append(head, pick);
     if (note) item.append(el('div', '📝 ' + note, 'sn-note'));
     item.append(body);
     return item;
@@ -165,7 +162,13 @@ function render() {
         (!q || it.text.toLowerCase().includes(q) || notes()[it.key]?.toLowerCase().includes(q))
         && (!onlyStar.checked || stars()[it.key])
         && (!onlyNew.checked || (!read()[it.key] && it.i !== it.m.swipe_id)));
-    list.replaceChildren(...shown.map(it => card(it, q)));
+    let floor;
+    list.replaceChildren(...shown.flatMap(it => {
+        const heading = allFloors.checked && it.f !== floor ? [el('div', `第 ${it.f} 楼`, 'sn-floor')] : [];
+        floor = it.f;
+        return [...heading, card(it, q)];
+    }));
+    countPicked();
     if (!shown.length) list.append(el('p', '没有符合条件的分支。'));
     list.scrollTop = top;
 }
@@ -194,44 +197,37 @@ function backup() {
     download(`backup-${Date.now()}.jsonl`, [header, ...c.chat].map(x => JSON.stringify(x)).join('\n'));
 }
 
-// 删除没收藏、没备注、且不是当前的分支。没有任何标记的楼层整层跳过
-async function clean_up() {
-    if ($('#mes_stop').is(':visible')) return toastr.warning('正在生成，结束后再清理');
-    const floors = new Map();
-    for (const it of entries()) {
-        if (!floors.has(it.m)) floors.set(it.m, []);
-        floors.get(it.m).push(it);
-    }
-    const plan = [];
-    for (const [m, items] of floors) {
-        const marked = it => stars()[it.key] || notes()[it.key];
-        if (!items.some(marked)) continue;
-        const keep = items.filter(it => marked(it) || it.i === m.swipe_id).map(it => it.i);
-        if (keep.length < items.length) plan.push({ m, keep, n: items.length - keep.length });
-    }
-    const total = plan.reduce((sum, p) => sum + p.n, 0);
-    if (!total) return toastr.info('没有可删除的分支（至少先收藏或备注一个）');
+// 只删除勾选的分支
+async function removePicked() {
+    if ($('#mes_stop').is(':visible')) return toastr.warning('正在生成，结束后再删除');
     const chatId = ctx().getCurrentChatId();
-    if (!await confirmBox(`将删除 ${plan.length} 个楼层的 ${total} 个分支。按确定先下载备份。`)) return;
+    const chosen = entries(true).filter(it => picked.has(posOf(it)) && it.i !== it.m.swipe_id);
+    if (!chosen.length) return toastr.info('请先勾选要删除的分支');
+    const marked = chosen.filter(it => stars()[it.key] || notes()[it.key]).length;
+    const warn = marked ? `（其中 ${marked} 个有收藏或备注）` : '';
+    if (!await confirmBox(`将删除勾选的 ${chosen.length} 个分支${warn}。按确定先下载备份。`)) return;
     backup();
-    if (!await confirmBox(`请检查下载里有没有备份文件。确定永久删除这 ${total} 个分支吗？`)) return;
+    if (!await confirmBox('请检查下载里有没有备份文件。确定永久删除吗？')) return;
     if (ctx().getCurrentChatId() !== chatId) return toastr.warning('聊天已切换，取消删除');
-    for (const { m, keep } of plan) {
+    for (const m of new Set(chosen.map(it => it.m))) {
+        const gone = new Set(chosen.filter(it => it.m === m).map(it => it.i));
+        const keep = m.swipes.map((_, i) => i).filter(i => !gone.has(i));
         const current = keep.indexOf(m.swipe_id);
         m.swipes = keep.map(i => m.swipes[i]);
         if (m.swipe_info) m.swipe_info = keep.map(i => m.swipe_info[i]);
         m.swipe_id = current;
     }
+    picked.clear();
     dlg.close();
     await ctx().saveChat();
     await ctx().reloadCurrentChat();
-    toastr.success(`已删除 ${total} 个分支`);
+    toastr.success(`已删除 ${chosen.length} 个分支`);
 }
 
 function check(text) {
     const box = el('input');
     box.type = 'checkbox';
-    box.onchange = () => { picked = []; render(); };
+    box.onchange = render;
     const label = el('label', text);
     label.prepend(box);
     return [box, label];
@@ -251,11 +247,12 @@ function build() {
     query = el('input');
     query.type = 'search';
     query.placeholder = '搜索内容、备注或 #标签';
-    query.oninput = () => { picked = []; render(); };
+    query.oninput = render;
     const [a, aLabel] = check('只看收藏');
     const [b, bLabel] = check('只看未看');
     const [c, cLabel] = check('全部楼层');
     onlyStar = a; onlyNew = b; allFloors = c;
+    c.onchange = () => { picked.clear(); render(); };
     find.append(query, aLabel, bLabel, cLabel);
     tagBar = el('div', '', 'sn-bar');
     list = el('div');
@@ -264,7 +261,7 @@ function build() {
     tools.append(
         el('button', '导出 TXT', '', () => exportKept('txt')),
         el('button', '导出 MD', '', () => exportKept('md')),
-        el('button', '清理未收藏', '', clean_up),
+        delBtn = el('button', '', '', removePicked),
     );
     dlg.append(nav, find, tagBar, list, tools);
     document.body.append(dlg);
@@ -272,7 +269,7 @@ function build() {
 
 function openPanel() {
     query.value = '';
-    picked = [];
+    picked.clear();
     onlyStar.checked = onlyNew.checked = allFloors.checked = false;
     dlg.showModal();
     render();

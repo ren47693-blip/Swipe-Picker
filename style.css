@@ -14,6 +14,11 @@
 .sn-note{margin-top:6px;opacity:.8}
 .sn-bar:empty{display:none}
 .sn-text mark{background:#e0a040;color:#000}
-.sn-compare{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.sn-compare>div{min-width:0}
-@media(max-width:500px){.sn-compare{grid-template-columns:1fr}}
+.sn-item,.sn-item.cur{border:2px solid var(--SmartThemeBodyColor,#aaa);border-radius:10px;padding:0 10px 10px;margin-bottom:16px}
+.sn-head{margin:0 -10px;padding:8px 10px;border-radius:8px 8px 0 0;background:rgba(128,128,128,.35)}
+.sn-item.cur{border-color:#e0a040}
+.sn-item.cur .sn-head{background:rgba(224,160,64,.4)}
+.sn-item.picked{border-color:#e05555}
+.sn-item.picked .sn-head{background:rgba(224,85,85,.4)}
+.sn-pick{display:block;margin-top:8px}
+.sn-floor{margin:8px 0 12px;padding:8px;text-align:center;font-weight:bold;border-block:3px double currentColor}
