@@ -1,5 +1,5 @@
 const ctx = () => SillyTavern.getContext();
-let dlg, list, query, tagBar, actions, timer, lastQuery, queue = [], loaded = 0;
+let allBtn, dlg, list, query, tagBar, actions, timer, lastQuery, queue = [], loaded = 0;
 const onlyStar = { checked: false }, onlyNew = { checked: false }, allFloors = { checked: false };
 const picked = new Set(); // 勾选的分支：“楼层:序号”
 
@@ -271,6 +271,7 @@ async function removePicked() {
 }
 
 function updateActions() {
+    allBtn.textContent = queue.length && queue.every(it => picked.has(posOf(it))) ? '取消全选' : '全选';
     actions.hidden = !picked.size;
     actions.querySelector('b').textContent = `已选 ${picked.size}`;
 }
@@ -321,15 +322,11 @@ function build() {
             chip('收藏', onlyStar),
             chip('未看', onlyNew),
             chip('全部楼层', allFloors, () => picked.clear()),
-            el('button', '全选', 'sn-chip', () => {
-                const q = query.value.trim().toLowerCase();
-                for (const it of entries()) {
-                    if ((!q || it.text.toLowerCase().includes(q) || notes()[it.key]?.toLowerCase().includes(q))
-                        && (!onlyStar.checked || stars()[it.key])
-                        && (!onlyNew.checked || (!read()[it.key] && it.i !== it.m.swipe_id))) picked.add(posOf(it));
-                }
+            (allBtn = el('button', '全选', 'sn-chip', () => {
+                const all = queue.every(it => picked.has(posOf(it)));
+                for (const it of queue) all ? picked.delete(posOf(it)) : picked.add(posOf(it));
                 render();
-            })),
+            }))),
         tagBar, list, actions);
     list.onscroll = () => { if (list.scrollTop + list.clientHeight > list.scrollHeight - 600) loadMore(); };
     document.body.append(dlg);
