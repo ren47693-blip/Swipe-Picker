@@ -454,3 +454,72 @@ jQuery(() => {
     item.append(el('i', '', 'fa-solid fa-list'), el('span', '分支速览'));
     document.getElementById('extensionsMenu').append(item);
 });
+
+// ——— 只复制屏幕上显示的正文（原来的复制按钮不动） ———
+function visibleText(box) {
+    // 前端渲染的卡片在 iframe 里，临时把里面的可见文字放到原位置一起读
+    const temps = [];
+    for (const frame of box.querySelectorAll('iframe')) {
+        if (!frame.offsetParent) continue;
+        try {
+            const holder = el('div', frame.contentDocument.body.innerText);
+            holder.style.whiteSpace = 'pre-wrap';
+            frame.after(holder);
+            temps.push(holder);
+        } catch { /* 读不到的跨域卡片就跳过 */ }
+    }
+    // innerText 不包含注释、隐藏元素和收起来的折叠块
+    const text = box.innerText.replace(/\n{3,}/g, '\n\n').trim();
+    temps.forEach(t => t.remove());
+    return text;
+}
+
+async function copyText(text) {
+    try {
+        await navigator.clipboard.writeText(text);
+    } catch {
+        // 用 http 访问酒馆时没有剪贴板接口，走旧办法
+        const area = el('textarea');
+        area.value = text;
+        area.readOnly = true;
+        area.style.cssText = 'position:fixed;opacity:0';
+        document.body.append(area);
+        area.select();
+        const ok = document.execCommand('copy');
+        area.remove();
+        if (!ok) throw new Error('浏览器不允许复制');
+    }
+}
+
+function addCopyButtons() {
+    const spots = [
+        ...document.querySelectorAll('#chat .mes_copy'),
+        // 模板里也放一个，新消息会自带
+        ...(document.querySelector('#message_template')?.querySelectorAll('.mes_copy') ?? []),
+    ];
+    for (const spot of spots) {
+        if (spot.parentElement.querySelector('.sn-copy')) continue;
+        const b = el('div', '', 'mes_button sn-copy fa-solid fa-scissors interactable');
+        b.title = '只复制显示的内容';
+        b.tabIndex = 0;
+        spot.after(b);
+    }
+}
+
+jQuery(() => {
+    addCopyButtons();
+    new MutationObserver(addCopyButtons).observe(document.getElementById('chat'), { childList: true });
+    document.addEventListener('click', async e => {
+        const box = e.target.closest('.sn-copy')?.closest('.mes')?.querySelector('.mes_text');
+        if (!box) return;
+        if (box.querySelector('textarea')) return toastr.warning('先退出编辑，再复制');
+        const text = visibleText(box);
+        if (!text) return toastr.warning('没有读到可复制的文字');
+        try {
+            await copyText(text);
+            toastr.success('已复制显示的内容');
+        } catch (err) {
+            toastr.error(err.message);
+        }
+    });
+});
