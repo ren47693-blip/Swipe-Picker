@@ -14,7 +14,9 @@
 #sn-list{min-height:0}
 .sn-bar{flex-shrink:0}
 .sn-bar:empty,.sn-actions[hidden]{display:none}
-.sn-item button.sn-tick{width:24px;height:24px;min-width:24px;padding:0;margin:0;flex:none;border:2px solid currentColor;border-radius:4px;line-height:20px}
+.sn-item button.sn-tick{position:relative;width:16px;height:16px;min-width:16px;padding:0;margin:0 4px;flex:none;border:1px solid rgba(160,160,160,.55);border-radius:3px;background:transparent;font-size:11px;line-height:14px}
+.sn-item button.sn-tick::before{content:"";position:absolute;inset:-12px}
+.sn-item button.sn-tick[aria-pressed=true]{border-color:var(--SmartThemeQuoteColor,#e0a040);color:var(--SmartThemeQuoteColor,#e0a040)}
 .sn-tick[aria-pressed=true]::after{content:"✓"}
 .sn-bar button[aria-pressed=true]{background:var(--SmartThemeQuoteColor,#e0a040);color:#000}
 .sn-name{flex:1;min-width:0}
