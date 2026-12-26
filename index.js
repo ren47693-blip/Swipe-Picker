@@ -132,7 +132,7 @@ function card(it, q) {
     const name = el('div', '', 'sn-name');
     name.append(el('b', (allFloors.checked ? `${it.f} 楼 ` : '') + '#' + (it.i + 1)), state);
 
-    const head = el('header');
+    const head = el('div', '', 'sn-head');
     head.append(tick, name,
         el('button', stars()[it.key] ? '★' : '☆', 'sn-icon', e => {
             if (stars()[it.key]) delete stars()[it.key]; else stars()[it.key] = true;
@@ -301,10 +301,10 @@ function build() {
     query.type = 'search';
     query.placeholder = '搜索内容、备注或合集';
     query.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { loaded = 0; render(); list.scrollTop = 0; }, 300); };
-    tagBar = row('sn-row');
+    tagBar = row('sn-bar');
     list = row('');
     list.id = 'sn-list';
-    actions = row('sn-actions',
+    actions = row('sn-bar sn-actions',
         el('b'),
         el('button', '取消选择', '', () => { picked.clear(); render(); }),
         el('button', '收藏', '', starPicked),
@@ -313,12 +313,12 @@ function build() {
         el('button', '导出 MD', '', () => exportPicked('md')),
         el('button', '删除', 'sn-danger', removePicked));
     dlg.append(
-        row('sn-top', query, el('button', '✕', 'sn-icon', () => dlg.close())),
-        row('sn-row',
+        row('sn-bar', query, el('button', '✕', 'sn-icon', () => dlg.close())),
+        row('sn-bar',
             el('button', '⇤ 第一个', 'sn-chip', () => jump(0)),
             el('button', '最后一个 ⇥', 'sn-chip', () => jump(Infinity)),
             el('button', '定位当前', 'sn-chip', showCurrent)),
-        row('sn-row',
+        row('sn-bar',
             chip('收藏', onlyStar),
             chip('未看', onlyNew),
             chip('全部楼层', allFloors, () => picked.clear()),
