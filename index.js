@@ -1,5 +1,5 @@
 const ctx = () => SillyTavern.getContext();
-let dlg, list, query, tagBar, actions;
+let dlg, list, query, tagBar, actions, timer, lastQuery, queue = [], loaded = 0;
 const onlyStar = { checked: false }, onlyNew = { checked: false }, allFloors = { checked: false };
 const picked = new Set(); // 勾选的分支：“楼层:序号”
 
@@ -15,14 +15,20 @@ const clean = s => String(s ?? '')
     .replace(/<style[\s\S]*?<\/style>/gi, '')
     .replace(/<[^>]+>/g, '')
     .trim();
-const textOf = (m, i) => clean(i === m.swipe_id ? m.mes : m.swipes[i]);
+const cache = new Map();
+function info(raw) {
+    let v = cache.get(raw);
+    if (!v) {
+        let h = 0;
+        for (let k = 0; k < raw.length; k++) h = (h * 31 + raw.charCodeAt(k)) | 0;
+        cache.set(raw, v = { h, text: clean(raw) });
+    }
+    return v;
+}
+const textOf = (m, i) => info(String((i === m.swipe_id ? m.mes : m.swipes[i]) ?? '')).text;
 
 // 按“楼层 + 内容”记录，删掉别的分支后不会错位
-function keyOf(f, m, i) {
-    let h = 0;
-    for (const c of String(m.swipes[i])) h = (h * 31 + c.charCodeAt(0)) | 0;
-    return `${f}:${h}`;
-}
+const keyOf = (f, m, i) => `${f}:${info(String(m.swipes[i])).h}`;
 const store = name => (ctx().chatMetadata[name] ??= {});
 const stars = () => store('swipeNavStars');
 const notes = () => store('swipeNavNotes');
@@ -108,7 +114,9 @@ async function editNote(it) {
 function card(it, q) {
     const current = it.i === it.m.swipe_id && isLast(it);
     const note = notes()[it.key];
-    const flat = it.text.replace(/\n\s*/g, '\n');
+    const squash = t => t.replace(/\n\s*/g, '\n');
+    const short = () => it.text.length > 200
+        ? `${squash(it.text.slice(0, 100))}\n……\n${squash(it.text.slice(-80))}` : squash(it.text);
     const item = el('article', '', 'sn-item' + (current ? ' cur' : '') + (picked.has(posOf(it)) ? ' picked' : ''));
 
     const tick = el('button', '', 'sn-tick', () => {
@@ -126,10 +134,10 @@ function card(it, q) {
 
     const head = el('header');
     head.append(tick, name,
-        el('button', stars()[it.key] ? '★' : '☆', 'sn-icon', () => {
+        el('button', stars()[it.key] ? '★' : '☆', 'sn-icon', e => {
             if (stars()[it.key]) delete stars()[it.key]; else stars()[it.key] = true;
             save();
-            render();
+            if (onlyStar.checked) render(); else e.target.textContent = stars()[it.key] ? '★' : '☆';
         }),
         el('button', '备注', 'sn-icon', () => editNote(it)),
         el('button', isLast(it) ? '跳转' : '定位', 'sn-go', () => go(it)));
@@ -138,9 +146,9 @@ function card(it, q) {
     let open = false;
     const draw = () => {
         body.replaceChildren();
-        body.classList.toggle('clamp', !open && !(q && flat.toLowerCase().includes(q)));
-        if (!open && q && flat.toLowerCase().includes(q)) fillSnippets(body, flat, q);
-        else body.textContent = flat;
+        if (open) body.textContent = it.text;
+        else if (q && it.text.toLowerCase().includes(q)) fillSnippets(body, it.text, q);
+        else body.textContent = short();
     };
     draw();
     body.onclick = () => {
@@ -156,6 +164,7 @@ function card(it, q) {
 
 function render() {
     const top = list.scrollTop;
+    const keep = loaded;
     const all = entries();
     const q = query.value.trim().toLowerCase();
     const tags = [...new Set(all.flatMap(it => notes()[it.key]?.match(/#[^\s#]+/g) ?? []))];
@@ -164,15 +173,29 @@ function render() {
         (!q || it.text.toLowerCase().includes(q) || notes()[it.key]?.toLowerCase().includes(q))
         && (!onlyStar.checked || stars()[it.key])
         && (!onlyNew.checked || (!read()[it.key] && it.i !== it.m.swipe_id)));
-    let floor;
-    list.replaceChildren(...shown.flatMap(it => {
-        const heading = allFloors.checked && it.f !== floor ? [el('h4', `第 ${it.f} 楼`)] : [];
-        floor = it.f;
-        return [...heading, card(it, q)];
-    }));
-    updateActions();
+    queue = shown;
+    loaded = 0;
+    lastQuery = q;
+    list.replaceChildren();
+    loadMore(Math.max(20, keep));
     if (!shown.length) list.append(el('p', '没有符合条件的分支。'));
+    updateActions();
     list.scrollTop = top;
+}
+
+function loadMore(count = 20) {
+    for (const it of queue.slice(loaded, loaded + count)) {
+        if (allFloors.checked && it.f !== queue[loaded - 1]?.f) list.append(el('h4', `第 ${it.f} 楼`));
+        list.append(card(it, lastQuery));
+        loaded++;
+    }
+}
+
+function showCurrent() {
+    const at = queue.findIndex(it => isLast(it) && it.i === it.m.swipe_id);
+    if (at < 0) return;
+    if (at >= loaded) loadMore(at - loaded + 10);
+    list.querySelector('.cur')?.scrollIntoView({ block: 'center' });
 }
 
 function download(name, content) {
@@ -276,7 +299,7 @@ function build() {
     query = el('input');
     query.type = 'search';
     query.placeholder = '搜索内容、备注或合集';
-    query.oninput = render;
+    query.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { loaded = 0; render(); list.scrollTop = 0; }, 300); };
     tagBar = row('sn-row');
     list = row('');
     list.id = 'sn-list';
@@ -293,7 +316,7 @@ function build() {
         row('sn-row',
             el('button', '⇤ 第一个', 'sn-chip', () => jump(0)),
             el('button', '最后一个 ⇥', 'sn-chip', () => jump(Infinity)),
-            el('button', '定位当前', 'sn-chip', () => list.querySelector('.cur')?.scrollIntoView({ block: 'center' }))),
+            el('button', '定位当前', 'sn-chip', showCurrent)),
         row('sn-row',
             chip('收藏', onlyStar),
             chip('未看', onlyNew),
@@ -308,6 +331,7 @@ function build() {
                 render();
             })),
         tagBar, list, actions);
+    list.onscroll = () => { if (list.scrollTop + list.clientHeight > list.scrollHeight - 600) loadMore(); };
     document.body.append(dlg);
 }
 
@@ -317,8 +341,9 @@ function openPanel() {
     onlyStar.checked = onlyNew.checked = allFloors.checked = false;
     dlg.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', false));
     dlg.showModal();
+    loaded = 0;
     render();
-    list.querySelector('.cur')?.scrollIntoView({ block: 'center' });
+    showCurrent();
 }
 
 jQuery(() => {
