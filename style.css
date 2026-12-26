@@ -10,3 +10,10 @@
 .sn-head{display:flex;gap:6px;align-items:center}
 .sn-head b{flex:1}
 .sn-text{margin-top:6px;white-space:pre-wrap;word-break:break-word;line-height:1.6;cursor:pointer}
+.sn-head{flex-wrap:wrap}
+.sn-note{margin-top:6px;opacity:.8}
+.sn-bar:empty{display:none}
+.sn-text mark{background:#e0a040;color:#000}
+.sn-compare{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sn-compare>div{min-width:0}
+@media(max-width:500px){.sn-compare{grid-template-columns:1fr}}
