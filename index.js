@@ -3,6 +3,22 @@ let activeTag = '', setBar, searchRow, allBtn, dlg, list, query, tagBar, actions
 const onlyStar = { checked: false }, onlyNew = { checked: false }, allFloors = { checked: false };
 const picked = new Set(); // 勾选的分支：“楼层:序号”
 
+// “9”“#9”“第9个”“第九个”都当作序号查找
+function numberOf(q) {
+    const m = q.match(/^(?:#|第)?\s*([0-9]+|[零一二两三四五六七八九十百]+)\s*个?$/);
+    if (!m) return 0;
+    if (/\d/.test(m[1])) return Number(m[1]);
+    const d = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+    let total = 0, n = 0;
+    for (const c of m[1]) {
+        if (c === '十' || c === '百') { total += (n || 1) * (c === '十' ? 10 : 100); n = 0; }
+        else n = d[c];
+    }
+    return total + n;
+}
+const matches = (it, q) => !q || (numberOf(q) ? it.i + 1 === numberOf(q)
+    : it.text.toLowerCase().includes(q) || Boolean(notes()[it.key]?.toLowerCase().includes(q)));
+
 const tagsOf = note => note?.match(/#[^\s#]+/g) ?? [];
 
 // 只有最后一条消息可以切换分支
@@ -176,17 +192,43 @@ function render() {
     renderSets(tags);
     const shown = all.filter(it =>
         (!activeTag || tagsOf(notes()[it.key]).includes(activeTag))
-        && (!q || it.text.toLowerCase().includes(q) || notes()[it.key]?.toLowerCase().includes(q))
+        && matches(it, q)
         && (!onlyStar.checked || stars()[it.key])
         && (!onlyNew.checked || (!read()[it.key] && it.i !== it.m.swipe_id)));
     queue = shown;
     loaded = 0;
-    lastQuery = q;
+    lastQuery = numberOf(q) ? '' : q;
     list.replaceChildren();
     loadMore(Math.max(20, keep));
     if (!shown.length) list.append(el('p', '没有符合条件的分支。'));
     updateActions();
     list.scrollTop = top;
+}
+
+let pos;
+function place(x, y) {
+    const maxX = document.documentElement.clientWidth - dlg.offsetWidth;
+    const maxY = window.innerHeight - dlg.offsetHeight;
+    pos = { x: Math.max(0, Math.min(x, maxX)), y: Math.max(0, Math.min(y, maxY)) };
+    dlg.style.left = pos.x + 'px';
+    dlg.style.top = pos.y + 'px';
+}
+
+function draggable(bar) {
+    bar.onpointerdown = e => {
+        if (e.target.closest('button')) return;
+        const r = dlg.getBoundingClientRect();
+        const dx = e.clientX - r.left, dy = e.clientY - r.top;
+        bar.setPointerCapture(e.pointerId);
+        bar.onpointermove = m => place(m.clientX - dx, m.clientY - dy);
+        bar.onpointerup = bar.onpointercancel = () => { bar.onpointermove = null; };
+    };
+    window.addEventListener('resize', () => { if (dlg.open) place(pos.x, pos.y); });
+}
+
+function toBottom() {
+    loadMore(queue.length - loaded);
+    list.scrollTop = list.scrollHeight;
 }
 
 function renderSets(tags) {
@@ -342,7 +384,7 @@ function build() {
     dlg.setAttribute('autofocus', '');
     query = el('input');
     query.type = 'search';
-    query.placeholder = '搜索内容、备注或合集';
+    query.placeholder = '搜内容，或输入序号如 9、第九个';
     query.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { loaded = 0; render(); list.scrollTop = 0; }, 300); };
     tagBar = row('sn-bar');
     list = row('');
@@ -365,13 +407,11 @@ function build() {
         query.value = '';
         render();
     };
+    const bar = row('sn-bar sn-title', el('b', '⠿ 分支速览'), el('button', '搜索', '', toggleSearch), el('button', '✕', '', () => dlg.close()));
+    draggable(bar);
     dlg.append(
-        row('sn-bar sn-title', el('b', '分支速览'), el('button', '搜索', '', toggleSearch), el('button', '✕', '', () => dlg.close())),
+        bar,
         searchRow,
-        row('sn-bar sn-grid3',
-            el('button', '第一个', '', () => jump(0)),
-            el('button', '当前位置', '', () => showCurrent()),
-            el('button', '最后一个', '', () => jump(Infinity))),
         row('sn-bar sn-grid4',
             chip('收藏', onlyStar),
             chip('未看', onlyNew),
@@ -381,7 +421,12 @@ function build() {
                 for (const it of queue) all ? picked.delete(posOf(it)) : picked.add(posOf(it));
                 render();
             }))),
-        setBar, list, actions);
+        setBar,
+        row('sn-wrap', list, row('sn-float',
+            el('button', '顶部', '', () => { list.scrollTop = 0; }),
+            el('button', '当前', '', () => showCurrent()),
+            el('button', '底部', '', toBottom))),
+        actions);
     list.onscroll = () => { if (list.scrollTop + list.clientHeight > list.scrollHeight - 600) loadMore(); };
     document.body.append(dlg);
 }
@@ -395,6 +440,8 @@ function openPanel() {
     dlg.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', false));
     dlg.showModal();
     dlg.focus();
+    if (pos) place(pos.x, pos.y);
+    else place((document.documentElement.clientWidth - dlg.offsetWidth) / 2, (window.innerHeight - dlg.offsetHeight) / 2);
     loaded = 0;
     render();
     showCurrent();
