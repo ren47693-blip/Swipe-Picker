@@ -1,7 +1,9 @@
 const ctx = () => SillyTavern.getContext();
-let allBtn, dlg, list, query, tagBar, actions, timer, lastQuery, queue = [], loaded = 0;
+let activeTag = '', setBar, searchRow, allBtn, dlg, list, query, tagBar, actions, timer, lastQuery, queue = [], loaded = 0;
 const onlyStar = { checked: false }, onlyNew = { checked: false }, allFloors = { checked: false };
 const picked = new Set(); // 勾选的分支：“楼层:序号”
+
+const tagsOf = note => note?.match(/#[^\s#]+/g) ?? [];
 
 // 只有最后一条消息可以切换分支
 function target() {
@@ -60,8 +62,9 @@ async function jump(i) {
     if (!t) return;
     i = Math.max(0, Math.min(i, t.msg.swipes.length - 1)); // 绝不越界，避免触发生成
     const cur = t.msg.swipe_id;
+    if (i === cur) return dlg.close();
+    if (!await confirmBox(`确定跳转到第 ${i + 1} 个分支吗？`)) return;
     dlg.close();
-    if (i === cur) return;
     const c = ctx();
     try {
         if (!c.swipe?.to) throw new Error('当前酒馆版本太旧，请更新到最新版');
@@ -82,8 +85,9 @@ function el(tag, text, cls, click) {
 }
 
 async function go(it) {
-    markRead(it);
     if (isLast(it)) return jump(it.i);
+    markRead(it);
+    if (!await confirmBox(`确定定位到 ${it.f} 楼吗？`)) return;
     dlg.close();
     await ctx().executeSlashCommandsWithOptions(`/chat-jump ${it.f}`);
     toastr.info(`这是旧楼层，只能定位到 ${it.f} 楼，不能切换分支`);
@@ -130,7 +134,7 @@ function card(it, q) {
 
     const state = el('small', `${it.text.length} 字 · ${current ? '当前' : read()[it.key] ? '已看' : '未看'}`);
     const name = el('div', '', 'sn-name');
-    name.append(el('b', (allFloors.checked ? `${it.f} 楼 ` : '') + '#' + (it.i + 1)), state);
+    name.append(el('b', (allFloors.checked || activeTag ? `${it.f} 楼 ` : '') + '#' + (it.i + 1)), state);
 
     const head = el('div', '', 'sn-head');
     head.append(tick, name,
@@ -165,12 +169,14 @@ function card(it, q) {
 function render() {
     const top = list.scrollTop;
     const keep = loaded;
-    const all = entries();
+    const tags = [...new Set(Object.values(notes()).flatMap(tagsOf))];
+    if (!tags.includes(activeTag)) activeTag = '';
+    const all = activeTag ? entries(true) : entries();
     const q = query.value.trim().toLowerCase();
-    const tags = [...new Set(all.flatMap(it => notes()[it.key]?.match(/#[^\s#]+/g) ?? []))];
-    tagBar.replaceChildren(...tags.map(t => el('button', t, 'sn-chip', () => { query.value = t; render(); })));
+    renderSets(tags);
     const shown = all.filter(it =>
-        (!q || it.text.toLowerCase().includes(q) || notes()[it.key]?.toLowerCase().includes(q))
+        (!activeTag || tagsOf(notes()[it.key]).includes(activeTag))
+        && (!q || it.text.toLowerCase().includes(q) || notes()[it.key]?.toLowerCase().includes(q))
         && (!onlyStar.checked || stars()[it.key])
         && (!onlyNew.checked || (!read()[it.key] && it.i !== it.m.swipe_id)));
     queue = shown;
@@ -183,9 +189,44 @@ function render() {
     list.scrollTop = top;
 }
 
+function renderSets(tags) {
+    setBar.replaceChildren();
+    actions.querySelector('.sn-out').hidden = !activeTag;
+    if (!tags.length) return;
+    const select = el('select');
+    select.append(new Option('合集：不筛选', ''), ...tags.map(t => new Option('合集：' + t.slice(1), t)));
+    select.value = activeTag;
+    select.onchange = () => { activeTag = select.value; picked.clear(); loaded = 0; render(); list.scrollTop = 0; };
+    setBar.append(select);
+    if (activeTag) setBar.append(
+        el('button', '退出合集', '', () => { activeTag = ''; picked.clear(); loaded = 0; render(); showCurrent(); }),
+        el('button', '删除合集', '', deleteSet));
+}
+
+const dropTag = (key, tag) => {
+    const left = (notes()[key] ?? '').replace(/#[^\s#]+/g, t => t === tag ? '' : t).trim();
+    if (left) notes()[key] = left; else delete notes()[key];
+};
+
+async function deleteSet() {
+    const tag = activeTag;
+    if (!await confirmBox(`确定删除合集「${tag.slice(1)}」吗？只解散合集，里面的分支不会删除。`)) return;
+    for (const key of Object.keys(notes())) dropTag(key, tag);
+    save();
+    picked.clear();
+    render();
+}
+
+function removeFromSet() {
+    for (const it of chosenItems()) dropTag(it.key, activeTag);
+    save();
+    picked.clear();
+    render();
+}
+
 function loadMore(count = 20) {
     for (const it of queue.slice(loaded, loaded + count)) {
-        if (allFloors.checked && it.f !== queue[loaded - 1]?.f) list.append(el('h4', `第 ${it.f} 楼`));
+        if ((allFloors.checked || activeTag) && it.f !== queue[loaded - 1]?.f) list.append(el('h4', `第 ${it.f} 楼`));
         list.append(card(it, lastQuery));
         loaded++;
     }
@@ -277,7 +318,7 @@ function updateActions() {
 }
 
 function chip(text, flag, after) {
-    const b = el('button', text, 'sn-chip', () => {
+    const b = el('button', text, '', () => {
         flag.checked = !flag.checked;
         b.setAttribute('aria-pressed', flag.checked);
         after?.();
@@ -297,6 +338,8 @@ function row(cls, ...children) {
 function build() {
     dlg = el('dialog');
     dlg.id = 'sn-dlg';
+    dlg.tabIndex = -1;
+    dlg.setAttribute('autofocus', '');
     query = el('input');
     query.type = 'search';
     query.placeholder = '搜索内容、备注或合集';
@@ -309,25 +352,36 @@ function build() {
         el('button', '取消选择', '', () => { picked.clear(); render(); }),
         el('button', '收藏', '', starPicked),
         el('button', '加入合集', '', addToSet),
+        el('button', '移出合集', 'sn-out', removeFromSet),
         el('button', '导出 TXT', '', () => exportPicked('txt')),
         el('button', '导出 MD', '', () => exportPicked('md')),
         el('button', '删除', 'sn-danger', removePicked));
+    searchRow = row('sn-bar', query);
+    searchRow.hidden = true;
+    setBar = row('sn-bar sn-sets');
+    const toggleSearch = () => {
+        searchRow.hidden = !searchRow.hidden;
+        if (!searchRow.hidden) return query.focus();
+        query.value = '';
+        render();
+    };
     dlg.append(
-        row('sn-bar', query, el('button', '✕', 'sn-icon', () => dlg.close())),
-        row('sn-bar',
-            el('button', '⇤ 第一个', 'sn-chip', () => jump(0)),
-            el('button', '最后一个 ⇥', 'sn-chip', () => jump(Infinity)),
-            el('button', '定位当前', 'sn-chip', showCurrent)),
-        row('sn-bar',
+        row('sn-bar sn-title', el('b', '分支速览'), el('button', '搜索', '', toggleSearch), el('button', '✕', '', () => dlg.close())),
+        searchRow,
+        row('sn-bar sn-grid3',
+            el('button', '第一个', '', () => jump(0)),
+            el('button', '当前位置', '', () => showCurrent()),
+            el('button', '最后一个', '', () => jump(Infinity))),
+        row('sn-bar sn-grid4',
             chip('收藏', onlyStar),
             chip('未看', onlyNew),
             chip('全部楼层', allFloors, () => picked.clear()),
-            (allBtn = el('button', '全选', 'sn-chip', () => {
+            (allBtn = el('button', '全选', '', () => {
                 const all = queue.every(it => picked.has(posOf(it)));
                 for (const it of queue) all ? picked.delete(posOf(it)) : picked.add(posOf(it));
                 render();
             }))),
-        tagBar, list, actions);
+        setBar, list, actions);
     list.onscroll = () => { if (list.scrollTop + list.clientHeight > list.scrollHeight - 600) loadMore(); };
     document.body.append(dlg);
 }
@@ -335,9 +389,12 @@ function build() {
 function openPanel() {
     query.value = '';
     picked.clear();
+    activeTag = '';
+    searchRow.hidden = true;
     onlyStar.checked = onlyNew.checked = allFloors.checked = false;
     dlg.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', false));
     dlg.showModal();
+    dlg.focus();
     loaded = 0;
     render();
     showCurrent();
