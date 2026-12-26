@@ -1,0 +1,9 @@
+{
+  "display_name": "分支速览 Swipe Nav",
+  "loading_order": 100,
+  "js": "index.js",
+  "css": "style.css",
+  "author": "me",
+  "version": "1.0.0",
+  "auto_update": false
+}
