@@ -3,9 +3,9 @@ let activeTag = '', setBar, searchRow, allBtn, dlg, list, query, tagBar, actions
 const onlyStar = { checked: false }, onlyNew = { checked: false }, allFloors = { checked: false };
 const picked = new Set(); // 勾选的分支：“楼层:序号”
 
-// “9”“#9”“第9个”“第九个”都当作序号查找
+// “#9”“#九”按序号查找，其他输入一律搜内容
 function numberOf(q) {
-    const m = q.match(/^(?:#|第)?\s*([0-9]+|[零一二两三四五六七八九十百]+)\s*个?$/);
+    const m = q.match(/^[#＃]\s*([0-9]+|[零一二两三四五六七八九十百]+)$/); // 只有带 # 才按序号找
     if (!m) return 0;
     if (/\d/.test(m[1])) return Number(m[1]);
     const d = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
@@ -384,7 +384,7 @@ function build() {
     dlg.setAttribute('autofocus', '');
     query = el('input');
     query.type = 'search';
-    query.placeholder = '搜内容，或输入序号如 9、第九个';
+    query.placeholder = '搜内容；#9 按序号找';
     query.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { loaded = 0; render(); list.scrollTop = 0; }, 300); };
     tagBar = row('sn-bar');
     list = row('');
@@ -407,12 +407,12 @@ function build() {
         query.value = '';
         render();
     };
-    const bar = row('sn-bar sn-title', el('b', '⠿ 分支速览'), el('button', '搜索', '', toggleSearch), el('button', '✕', '', () => dlg.close()));
+    const bar = row('sn-bar sn-title', el('b', '分支速览'), el('button', '搜索', '', toggleSearch), el('button', '✕', '', () => dlg.close()));
     draggable(bar);
     dlg.append(
         bar,
         searchRow,
-        row('sn-bar sn-grid4',
+        row('sn-bar sn-tools',
             chip('收藏', onlyStar),
             chip('未看', onlyNew),
             chip('全部楼层', allFloors, () => picked.clear()),
@@ -420,12 +420,12 @@ function build() {
                 const all = queue.every(it => picked.has(posOf(it)));
                 for (const it of queue) all ? picked.delete(posOf(it)) : picked.add(posOf(it));
                 render();
-            }))),
-        setBar,
-        row('sn-wrap', list, row('sn-float',
+            })),
             el('button', '顶部', '', () => { list.scrollTop = 0; }),
             el('button', '当前', '', () => showCurrent()),
-            el('button', '底部', '', toBottom))),
+            el('button', '底部', '', toBottom)),
+        setBar,
+        list,
         actions);
     list.onscroll = () => { if (list.scrollTop + list.clientHeight > list.scrollHeight - 600) loadMore(); };
     document.body.append(dlg);
