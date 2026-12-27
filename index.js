@@ -1,6 +1,6 @@
 const ctx = () => SillyTavern.getContext();
 let activeTag = '', setBar, searchRow, allBtn, dlg, list, query, tagBar, actions, timer, lastQuery, queue = [], loaded = 0;
-const onlyStar = { checked: false }, onlyNew = { checked: false }, allFloors = { checked: false };
+const onlyStar = { checked: false }, onlyNew = { checked: false }, onlyTrash = { checked: false }, onlyGlobal = { checked: false }, allFloors = { checked: false };
 const picked = new Set(); // 勾选的分支：“楼层:序号”
 
 // “#9”“#九”按序号查找，其他输入一律搜内容
@@ -46,7 +46,29 @@ function info(raw) {
 const textOf = (m, i) => info(String((i === m.swipe_id ? m.mes : m.swipes[i]) ?? '')).text;
 
 // 按“楼层 + 内容”记录，删掉别的分支后不会错位
-const keyOf = (f, m, i) => `${f}:${info(String(m.swipes[i])).h}`;
+// 按分支的生成时间认分支，改正文不会丢记录
+function stampOf(m, i) {
+    const s = m.swipe_info?.[i] ?? {};
+    const raw = s.gen_started || s.send_date || (i === m.swipe_id ? m.gen_started || m.send_date : '');
+    if (!raw) return '';
+    const t = new Date(raw).getTime();
+    return String(Number.isNaN(t) ? raw : t);
+}
+
+function keyOf(f, m, i) {
+    const old = `${f}:${info(String(m.swipes[i])).h}`; // 旧版按内容记录
+    const stamp = stampOf(m, i);
+    // 没有时间或时间重复（比如多个开场白）时，只能继续按内容认
+    if (!stamp || m.swipes.some((_, k) => k !== i && stampOf(m, k) === stamp)) return old;
+    const key = `${f}:t${stamp}`;
+    // 把旧记录搬到新钥匙上
+    let moved = false;
+    for (const box of [stars(), notes(), read()]) {
+        if (old in box) { box[key] ??= box[old]; delete box[old]; moved = true; }
+    }
+    if (moved) save();
+    return key;
+}
 const store = name => (ctx().chatMetadata[name] ??= {});
 const stars = () => store('swipeNavStars');
 const notes = () => store('swipeNavNotes');
@@ -78,14 +100,15 @@ async function jump(i) {
     if (!t) return;
     i = Math.max(0, Math.min(i, t.msg.swipes.length - 1)); // 绝不越界，避免触发生成
     const cur = t.msg.swipe_id;
-    if (i === cur) return dlg.close();
+    if (i === cur) { dlg.close(); return true; }
     if (!await confirmBox(`确定跳转到第 ${i + 1} 个分支吗？`)) return;
     dlg.close();
     const c = ctx();
     try {
         if (!c.swipe?.to) throw new Error('当前酒馆版本太旧，请更新到最新版');
         await c.swipe.to(null, i > cur ? 'right' : 'left', { forceSwipeId: i, forceMesId: t.id });
-        if (t.msg.swipe_id !== i) toastr.warning('没有跳转成功（可能正在生成中）');
+        if (t.msg.swipe_id === i) return true;
+        toastr.warning('没有跳转成功（可能正在生成中）');
     } catch (e) {
         console.error('[swipe-nav]', e);
         toastr.error(e.message);
@@ -101,11 +124,16 @@ function el(tag, text, cls, click) {
 }
 
 async function go(it) {
-    if (isLast(it)) return jump(it.i);
+    const q = lastQuery;
+    if (isLast(it)) {
+        if (await jump(it.i)) findInChat(it.f, q);
+        return;
+    }
     markRead(it);
     if (!await confirmBox(`确定定位到 ${it.f} 楼吗？`)) return;
     dlg.close();
     await ctx().executeSlashCommandsWithOptions(`/chat-jump ${it.f}`);
+    findInChat(it.f, q);
     toastr.info(`这是旧楼层，只能定位到 ${it.f} 楼，不能切换分支`);
 }
 
@@ -155,9 +183,15 @@ function card(it, q) {
     const head = el('div', '', 'sn-head');
     head.append(tick, name,
         el('button', stars()[it.key] ? '★' : '☆', 'sn-icon', e => {
-            if (stars()[it.key]) delete stars()[it.key]; else stars()[it.key] = true;
-            save();
+            setStar(it, !stars()[it.key]);
             if (onlyStar.checked) render(); else e.target.textContent = stars()[it.key] ? '★' : '☆';
+        }),
+        el('button', trash()[it.key] ? '✗废' : '废稿', 'sn-icon', e => {
+            if (trash()[it.key]) delete trash()[it.key]; else trash()[it.key] = true;
+            save();
+            if (onlyTrash.checked) return render();
+            e.target.textContent = trash()[it.key] ? '✗废' : '废稿';
+            item.classList.toggle('trash', Boolean(trash()[it.key]));
         }),
         el('button', '备注', 'sn-icon', () => editNote(it)),
         el('button', isLast(it) ? '跳转' : '定位', 'sn-go', () => go(it)));
@@ -176,6 +210,7 @@ function card(it, q) {
         if (open) { markRead(it); if (!current) state.textContent = `${it.text.length} 字 · 已看`; }
         draw();
     };
+    if (trash()[it.key]) item.classList.add('trash');
     item.append(head);
     if (note) item.append(el('div', note, 'sn-note'));
     item.append(body);
@@ -183,6 +218,8 @@ function card(it, q) {
 }
 
 function render() {
+    syncGlobal();
+    if (onlyGlobal.checked) return renderGlobal();
     const top = list.scrollTop;
     const keep = loaded;
     const tags = [...new Set(Object.values(notes()).flatMap(tagsOf))];
@@ -194,6 +231,7 @@ function render() {
         (!activeTag || tagsOf(notes()[it.key]).includes(activeTag))
         && matches(it, q)
         && (!onlyStar.checked || stars()[it.key])
+        && (!onlyTrash.checked || trash()[it.key])
         && (!onlyNew.checked || (!read()[it.key] && it.i !== it.m.swipe_id)));
     queue = shown;
     loaded = 0;
@@ -229,6 +267,115 @@ function draggable(bar) {
 function toBottom() {
     loadMore(queue.length - loaded);
     list.scrollTop = list.scrollHeight;
+}
+
+const trash = () => store('swipeNavTrash');
+// 全局收藏：存一份快照到扩展设置里，换聊天也能看
+const globalFavs = () => ((ctx().extensionSettings.swipeNav ??= {}).favs ??= {});
+const saveGlobal = () => ctx().saveSettingsDebounced?.();
+const favId = key => `${ctx().getCurrentChatId?.()}|${key}`;
+
+function syncGlobal() {
+    const c = ctx();
+    if (!c.extensionSettings || !c.chat) return;
+    const favs = globalFavs();
+    let changed = false;
+    c.chat.forEach((m, f) => (m.swipes ?? []).forEach((_, i) => {
+        const key = keyOf(f, m, i);
+        if (!stars()[key]) return;
+        const item = { chat: String(c.getCurrentChatId?.() ?? ''), floor: f, num: i + 1, text: textOf(m, i), note: notes()[key] ?? '' };
+        if (JSON.stringify(favs[favId(key)]) !== JSON.stringify(item)) { favs[favId(key)] = item; changed = true; }
+    }));
+    if (changed) saveGlobal();
+}
+
+function setStar(it, on) {
+    if (on) stars()[it.key] = true;
+    else {
+        delete stars()[it.key];
+        if (ctx().extensionSettings) { delete globalFavs()[favId(it.key)]; saveGlobal(); }
+    }
+    save();
+    syncGlobal();
+}
+
+function renderGlobal() {
+    const q = query.value.trim().toLowerCase();
+    queue = [];
+    loaded = 0;
+    picked.clear();
+    setBar.replaceChildren();
+    list.replaceChildren();
+    for (const [id, fav] of Object.entries(globalFavs())) {
+        if (q && !`${fav.chat}\n${fav.text}\n${fav.note}`.toLowerCase().includes(q)) continue;
+        const short = fav.text.length > 200 ? `${fav.text.slice(0, 100)}\n……\n${fav.text.slice(-80)}` : fav.text;
+        const body = el('div', short, 'sn-text');
+        let open = false;
+        body.onclick = () => { open = !open; body.textContent = open ? fav.text : short; };
+        const name = el('div', '', 'sn-name');
+        name.append(el('b', `${fav.floor} 楼 #${fav.num}`), el('small', fav.chat));
+        const head = el('div', '', 'sn-head');
+        head.append(name,
+            el('button', '复制', '', () => copyText(fav.text).then(() => toastr.success('已复制'), e => toastr.error(e.message))),
+            el('button', '取消收藏', '', async () => {
+                if (!await confirmBox('确定取消这条收藏吗？')) return;
+                // 属于当前聊天的话，同时去掉星标
+                if (id.startsWith(favId(''))) { delete stars()[id.slice(favId('').length)]; save(); }
+                delete globalFavs()[id];
+                saveGlobal();
+                render();
+            }));
+        const item = el('div', '', 'sn-item');
+        item.append(head);
+        if (fav.note) item.append(el('div', fav.note, 'sn-note'));
+        item.append(body);
+        list.append(item);
+    }
+    if (!list.children.length) list.append(el('p', '还没有收藏。点分支上的 ☆ 就会出现在这里。'));
+    updateActions();
+}
+
+// 左右对比
+function compare() {
+    const two = chosenItems().slice(0, 2);
+    queue = [];
+    loaded = 0;
+    actions.hidden = true;
+    const grid = el('div', '', 'sn-compare');
+    for (const it of two) {
+        markRead(it);
+        const col = el('section');
+        const head = el('div', '', 'sn-head');
+        head.append(el('b', title(it)), el('button', isLast(it) ? '跳转' : '定位', '', () => go(it)));
+        col.append(head, el('div', it.text, 'sn-text'));
+        grid.append(col);
+    }
+    list.replaceChildren(el('button', '← 返回列表', 'sn-back', () => render()), grid);
+    list.scrollTop = 0;
+}
+
+// 跳转后滚到搜索的那句话，短暂高亮
+function findInChat(f, q) {
+    if (!q) return;
+    setTimeout(() => {
+        const box = document.querySelector(`#chat .mes[mesid="${f}"] .mes_text`);
+        if (!box) return;
+        const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walker.nextNode())) {
+            const at = node.textContent.toLowerCase().indexOf(q);
+            if (at < 0 || !node.parentElement.getClientRects().length) continue;
+            const hit = node.splitText(at);
+            hit.splitText(q.length);
+            const mark = el('mark', '', 'sn-hit');
+            hit.before(mark);
+            mark.append(hit);
+            mark.scrollIntoView({ block: 'center' });
+            setTimeout(() => { const p = mark.parentNode; mark.replaceWith(...mark.childNodes); p?.normalize(); }, 6000);
+            return;
+        }
+        toastr.info('这句话在卡片里或被格式分开了，没法自动定位');
+    }, 600);
 }
 
 function renderSets(tags) {
@@ -300,8 +447,7 @@ function exportPicked(ext) {
 }
 
 function starPicked() {
-    for (const it of chosenItems()) stars()[it.key] = true;
-    save();
+    for (const it of chosenItems()) setStar(it, true);
     render();
 }
 
@@ -375,6 +521,7 @@ async function removePicked() {
 function updateActions() {
     allBtn.textContent = queue.length && queue.every(it => picked.has(posOf(it))) ? '取消全选' : '全选';
     actions.hidden = !picked.size;
+    actions.querySelector('.sn-cmp').hidden = picked.size !== 2;
     actions.querySelector('b').textContent = `已选 ${picked.size}`;
 }
 
@@ -412,6 +559,8 @@ function build() {
         el('b'),
         el('button', '取消选择', '', () => { picked.clear(); render(); }),
         el('button', '收藏', '', starPicked),
+        el('button', '对比', 'sn-cmp', compare),
+        el('button', '标废稿', '', () => { for (const it of chosenItems()) trash()[it.key] = true; save(); render(); }),
         el('button', '加入合集', '', addToSet),
         el('button', '移出合集', 'sn-out', removeFromSet),
         el('button', '导出 TXT', '', () => exportPicked('txt')),
@@ -433,6 +582,8 @@ function build() {
         searchRow,
         row('sn-bar sn-tools',
             chip('收藏', onlyStar),
+            chip('全局', onlyGlobal, () => picked.clear()),
+            chip('废稿', onlyTrash),
             chip('未看', onlyNew),
             chip('全部楼层', allFloors, () => picked.clear()),
             (allBtn = el('button', '全选', '', () => {
@@ -455,7 +606,7 @@ function openPanel() {
     picked.clear();
     activeTag = '';
     searchRow.hidden = true;
-    onlyStar.checked = onlyNew.checked = allFloors.checked = false;
+    onlyStar.checked = onlyNew.checked = onlyTrash.checked = onlyGlobal.checked = allFloors.checked = false;
     dlg.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', false));
     dlg.showModal();
     dlg.focus();
@@ -468,6 +619,11 @@ function openPanel() {
 
 jQuery(() => {
     build();
+    // 打开聊天时就迁移旧记录，免得先改了正文
+    const c = ctx();
+    const migrate = () => { if (ctx().chat?.length) entries(true); };
+    c.eventSource?.on(c.eventTypes?.CHAT_CHANGED, () => setTimeout(migrate, 500));
+    setTimeout(() => { if (ctx().chat) migrate(); }, 1500);
     const item = el('div', '', 'list-group-item flex-container flexGap5 interactable', openPanel);
     item.tabIndex = 0;
     item.append(el('i', '', 'fa-solid fa-list'), el('span', '分支速览'));
@@ -475,22 +631,33 @@ jQuery(() => {
 });
 
 // ——— 只复制屏幕上显示的正文（原来的复制按钮不动） ———
+// 只拿正文：跳过状态栏、卡片、代码框、折叠块、前端渲染的界面
+const SKIP = 'iframe,pre,style,script,details,table,button,input,select,textarea,svg,canvas';
+const CARD_PARTS = 'iframe,style,button,input,select,details';
+
 function visibleText(box) {
-    // 前端渲染的卡片在 iframe 里，临时把里面的可见文字放到原位置一起读
-    const temps = [];
-    for (const frame of box.querySelectorAll('iframe')) {
-        if (!frame.offsetParent) continue;
-        try {
-            const holder = el('div', frame.contentDocument.body.innerText);
-            holder.style.whiteSpace = 'pre-wrap';
-            frame.after(holder);
-            temps.push(holder);
-        } catch { /* 读不到的跨域卡片就跳过 */ }
-    }
-    // innerText 不包含注释、隐藏元素和收起来的折叠块
-    const text = box.innerText.replace(/\n{3,}/g, '\n\n').trim();
-    temps.forEach(t => t.remove());
-    return text;
+    const blocks = [];
+    let line = '';
+    const flush = () => { if (line.trim()) blocks.push(line.trim()); line = ''; };
+    const walk = parent => {
+        for (const node of parent.childNodes) {
+            if (node.nodeType === 3) { line += node.textContent; continue; }
+            if (node.nodeType !== 1 || node.matches(SKIP)) continue;
+            const shown = getComputedStyle(node);
+            if (shown.display === 'none' || shown.visibility === 'hidden' || shown.opacity === '0') continue;
+            if (node.tagName === 'BR') { line += '\n'; continue; }
+            if (shown.display.startsWith('inline')) { line += node.innerText; continue; }
+            flush();
+            if (/^(P|H[1-6]|UL|OL|BLOCKQUOTE|HR)$/.test(node.tagName)) { line = node.innerText; flush(); continue; }
+            // 带样式或带控件的方框当作卡片；普通外壳继续往里找
+            const card = node.hasAttribute('class') || node.hasAttribute('style') || node.querySelector(CARD_PARTS);
+            if (!card) walk(node);
+            flush();
+        }
+    };
+    walk(box);
+    flush();
+    return blocks.join('\n\n').replace(/\n{3,}/g, '\n\n');
 }
 
 async function copyText(text) {

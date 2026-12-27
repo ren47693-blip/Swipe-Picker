@@ -41,3 +41,13 @@
 .sn-pick-set::backdrop{background:#0008}
 .sn-pick-set b{display:block;margin-bottom:8px}
 .sn-pick-set button{display:block;width:100%;margin:6px 0 0;padding:9px;border:1px solid rgba(160,160,160,.4);border-radius:6px;background:transparent;color:inherit}
+/* 对比、废稿、高亮 */
+#sn-dlg .sn-tools{flex-wrap:wrap;justify-content:flex-start}
+.sn-compare{display:grid;grid-template-columns:1fr 1fr}
+.sn-compare section{min-width:0;padding:4px 6px}
+.sn-compare section+section{border-left:1px solid rgba(160,160,160,.4)}
+.sn-compare .sn-head{justify-content:space-between}
+.sn-compare .sn-text{font-size:14px;cursor:auto}
+#sn-dlg button.sn-back{margin:6px 0}
+#sn-dlg .sn-item.trash .sn-text{opacity:.45}
+mark.sn-hit{background:#e0a040;color:#000}
