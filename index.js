@@ -361,6 +361,21 @@ function compare() {
     const top = el('div', '', 'sn-cmpbar');
     top.append(el('button', '← 返回', '', () => render()), el('span'),
         el('button', 'A−', '', () => resize(-1)), el('button', 'A＋', '', () => resize(1)));
+    // 中间分隔线：左右拖动改两栏宽度
+    const split = r => { grid.style.gridTemplateColumns = `minmax(0,${r}fr) 18px minmax(0,${1 - r}fr)`; };
+    const handle = el('div', '', 'sn-split');
+    handle.onpointerdown = e => {
+        e.preventDefault();
+        handle.setPointerCapture(e.pointerId);
+        handle.onpointermove = m => {
+            const box = grid.getBoundingClientRect();
+            split(Math.max(0.2, Math.min(0.8, (m.clientX - box.left) / box.width)));
+        };
+        handle.onpointerup = handle.onpointercancel = () => { handle.onpointermove = null; };
+    };
+    grid.children[0]?.after(handle);
+    split(0.5);
+    top.querySelector('span').after(el('button', '均分', '', () => split(0.5)));
     list.replaceChildren(top, grid);
     list.scrollTop = 0;
 }
