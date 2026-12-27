@@ -94,3 +94,4 @@ mark.sn-hit{background:#e0a040;color:#000}
 .sn-split::after{content:"⋮";position:sticky;top:45%;display:block;text-align:center;font-size:18px;line-height:28px;background:#1b1d22;border-radius:6px}
 /* 悬浮按钮：小一点，不要外圈 */
 #sn-fab{width:32px;height:32px;border:0;box-shadow:none}
+#sn-dlg .sn-tools button.sn-all[aria-pressed=true]{color:var(--SmartThemeQuoteColor,#e0a040)}

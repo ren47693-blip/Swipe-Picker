@@ -233,6 +233,7 @@ function render() {
         && (!onlyStar.checked || stars()[it.key])
         && (!onlyTrash.checked || trash()[it.key])
         && (!onlyNew.checked || (!read()[it.key] && it.i !== it.m.swipe_id)));
+    if (sortMode) shown.sort((a, b) => sortMode * (a.text.length - b.text.length)); // 按字数
     queue = shown;
     loaded = 0;
     lastQuery = numberOf(q) ? '' : q;
@@ -530,6 +531,13 @@ function buildSettings() {
     return box;
 }
 
+let sortMode = 0, sortBtn; // 0 原顺序，1 短到长，-1 长到短
+function setSort(mode) {
+    sortMode = mode;
+    sortBtn.textContent = mode === 1 ? '字数↑' : mode === -1 ? '字数↓' : '排序';
+    sortBtn.setAttribute('aria-pressed', mode !== 0);
+}
+
 function renderSets(tags) {
     setBar.replaceChildren();
     actions.querySelector('.sn-out').hidden = !activeTag;
@@ -567,7 +575,7 @@ function removeFromSet() {
 
 function loadMore(count = 20) {
     for (const it of queue.slice(loaded, loaded + count)) {
-        if ((allFloors.checked || activeTag) && it.f !== queue[loaded - 1]?.f) list.append(el('h4', `第 ${it.f} 楼`));
+        if (!sortMode && (allFloors.checked || activeTag) && it.f !== queue[loaded - 1]?.f) list.append(el('h4', `第 ${it.f} 楼`));
         list.append(card(it, lastQuery));
         loaded++;
     }
@@ -739,6 +747,12 @@ function build() {
             chip('收藏', onlyStar),
             chip('未看', onlyNew),
             chip('废稿', onlyTrash),
+            (sortBtn = el('button', '排序', 'sn-all', () => {
+                setSort(sortMode === 0 ? 1 : sortMode === 1 ? -1 : 0);
+                loaded = 0;
+                render();
+                list.scrollTop = 0;
+            })),
             (allBtn = el('button', '全选', 'sn-all', () => {
                 const all = queue.every(it => picked.has(posOf(it)));
                 for (const it of queue) all ? picked.delete(posOf(it)) : picked.add(posOf(it));
@@ -764,6 +778,7 @@ function followFont() {
 
 function openPanel() {
     followFont();
+    setSort(0);
     query.value = '';
     picked.clear();
     activeTag = '';
