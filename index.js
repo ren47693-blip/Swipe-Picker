@@ -755,7 +755,15 @@ function build() {
     document.body.append(dlg);
 }
 
+// 读取聊天正文实际在用的字体，美化怎么设的都能跟上
+function followFont() {
+    const pick = sel => [...document.querySelectorAll(sel)].pop();
+    const sample = pick('#chat .mes_text > p') || pick('#chat .mes_text') || document.body;
+    document.documentElement.style.setProperty('--sn-font', getComputedStyle(sample).fontFamily);
+}
+
 function openPanel() {
+    followFont();
     query.value = '';
     picked.clear();
     activeTag = '';

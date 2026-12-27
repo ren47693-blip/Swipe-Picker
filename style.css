@@ -77,7 +77,7 @@ mark.sn-hit{background:#e0a040;color:#000}
 #sn-dlg .sn-compare .sn-text{font-size:inherit;line-height:1.6}
 #sn-dlg .sn-compare .sn-head b{font-size:13px}
 /* 小字顶部、跟随美化字体 */
-#sn-dlg,#sn-dlg button,#sn-dlg input,#sn-dlg select{font-family:var(--mainFontFamily,inherit)}
+#sn-dlg,#sn-dlg *,.sn-pick-set,.sn-pick-set *{font-family:var(--sn-font,inherit)!important}
 #sn-dlg .sn-title{padding:5px 8px 0}
 #sn-dlg .sn-title b{font-size:13px}
 #sn-dlg .sn-tabs{display:flex;justify-content:flex-start;gap:2px;margin:0;padding:0 4px;border:0;background:none}
