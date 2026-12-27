@@ -1,5 +1,5 @@
 const ctx = () => SillyTavern.getContext();
-let activeTag = '', setBar, searchRow, allBtn, dlg, list, query, tagBar, actions, timer, lastQuery, queue = [], loaded = 0;
+let filterRow, activeTag = '', setBar, searchRow, allBtn, dlg, list, query, tagBar, actions, timer, lastQuery, queue = [], loaded = 0;
 const onlyStar = { checked: false }, onlyNew = { checked: false }, onlyTrash = { checked: false }, onlyGlobal = { checked: false }, allFloors = { checked: false };
 const picked = new Set(); // 勾选的分支：“楼层:序号”
 
@@ -342,15 +342,26 @@ function compare() {
     loaded = 0;
     actions.hidden = true;
     const grid = el('div', '', 'sn-compare');
+    // 字号可调，记在扩展设置里
+    let size = ctx().extensionSettings?.swipeNav?.cmpSize ?? 12;
+    const resize = step => {
+        size = Math.max(10, Math.min(20, size + step));
+        grid.style.fontSize = size + 'px';
+        if (ctx().extensionSettings) { cfg().cmpSize = size; saveGlobal(); }
+    };
+    resize(0);
     for (const it of two) {
         markRead(it);
         const col = el('section');
         const head = el('div', '', 'sn-head');
         head.append(el('b', title(it)), el('button', isLast(it) ? '跳转' : '定位', '', () => go(it)));
-        col.append(head, el('div', it.text, 'sn-text'));
+        col.append(head, el('div', it.text.replace(/\n\s*\n+/g, '\n\n'), 'sn-text'));
         grid.append(col);
     }
-    list.replaceChildren(el('button', '← 返回列表', 'sn-back', () => render()), grid);
+    const top = el('div', '', 'sn-cmpbar');
+    top.append(el('button', '← 返回', '', () => render()), el('span'),
+        el('button', 'A−', '', () => resize(-1)), el('button', 'A＋', '', () => resize(1)));
+    list.replaceChildren(top, grid);
     list.scrollTop = 0;
 }
 
@@ -376,6 +387,132 @@ function findInChat(f, q) {
         }
         toastr.info('这句话在卡片里或被格式分开了，没法自动定位');
     }, 600);
+}
+
+// 0 本楼　1 全部楼层　2 全局收藏
+function markScope(n) {
+    allFloors.checked = n === 1;
+    onlyGlobal.checked = n === 2;
+    dlg.querySelectorAll('.sn-tabs button').forEach((b, k) => b.setAttribute('aria-pressed', k === n));
+    // 全局收藏里用不上筛选和全选
+    filterRow.querySelectorAll('[data-filter], .sn-all').forEach(b => { b.hidden = n === 2; });
+}
+
+function setScope(n) {
+    markScope(n);
+    activeTag = '';
+    picked.clear();
+    loaded = 0;
+    render();
+    list.scrollTop = 0;
+}
+
+// ——— 悬浮按钮 ———
+let fab;
+const cfg = () => (ctx().extensionSettings.swipeNav ??= {});
+
+function placeFab(x, y) {
+    const maxX = document.documentElement.clientWidth - fab.offsetWidth;
+    const maxY = window.innerHeight - fab.offsetHeight;
+    const p = { x: Math.max(0, Math.min(x, maxX)), y: Math.max(0, Math.min(y, maxY)) };
+    fab.style.left = p.x + 'px';
+    fab.style.top = p.y + 'px';
+    return p;
+}
+
+function updateFab() {
+    if (!ctx().extensionSettings) return;
+    const c = cfg();
+    fab.hidden = c.fabOff === true;
+    const icon = () => fab.replaceChildren(el('i', '', 'fa-solid fa-code-branch'));
+    if (c.icon) {
+        const img = el('img');
+        img.draggable = false;
+        img.onerror = () => { icon(); toastr.warning('图标图片打不开，先用默认图标'); };
+        img.src = c.icon;
+        fab.replaceChildren(img);
+    } else icon();
+    if (!fab.hidden) placeFab(c.x ?? document.documentElement.clientWidth, c.y ?? window.innerHeight * 0.55);
+}
+
+function buildFab() {
+    fab = el('div');
+    fab.id = 'sn-fab';
+    fab.title = '分支速览';
+    let moved = false;
+    fab.onpointerdown = e => {
+        const r = fab.getBoundingClientRect();
+        const sx = e.clientX, sy = e.clientY;
+        moved = false;
+        fab.setPointerCapture(e.pointerId);
+        fab.onpointermove = m => {
+            if (!moved && Math.hypot(m.clientX - sx, m.clientY - sy) < 8) return; // 手抖不算拖动
+            moved = true;
+            Object.assign(cfg(), placeFab(r.left + m.clientX - sx, r.top + m.clientY - sy));
+        };
+        fab.onpointerup = fab.onpointercancel = () => {
+            fab.onpointermove = null;
+            if (moved) saveGlobal();
+        };
+    };
+    fab.onclick = () => { if (!moved) openPanel(); };
+    document.body.append(fab);
+    window.addEventListener('resize', updateFab);
+    updateFab();
+}
+
+function setIcon(src) {
+    cfg().icon = src;
+    saveGlobal();
+    updateFab();
+}
+
+// 相册图片缩小后再保存；小动图原样保留
+function readIcon(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+        if (file.type === 'image/gif' && file.size < 300000) return setIcon(reader.result);
+        const img = new Image();
+        img.onload = () => {
+            const side = Math.min(img.width, img.height);
+            const canvas = el('canvas');
+            canvas.width = canvas.height = 128;
+            canvas.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 128, 128);
+            setIcon(canvas.toDataURL('image/png'));
+        };
+        img.onerror = () => toastr.error('这张图读不出来，换一张试试');
+        img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+}
+
+function buildSettings() {
+    const file = el('input');
+    file.type = 'file';
+    file.accept = 'image/*';
+    file.hidden = true;
+    file.onchange = () => { if (file.files[0]) readIcon(file.files[0]); file.value = ''; };
+    const label = () => (cfg().fabOff ? '悬浮按钮：关' : '悬浮按钮：开');
+    const toggle = el('button', '悬浮按钮', '', () => {
+        cfg().fabOff = !cfg().fabOff;
+        saveGlobal();
+        updateFab();
+        toggle.textContent = label();
+    });
+    if (ctx().extensionSettings) toggle.textContent = label();
+    const box = row('sn-bar sn-settings', toggle,
+        el('button', '相册选图', '', () => file.click()),
+        el('button', '图片链接', '', async () => {
+            const c = ctx();
+            const url = await c.callGenericPopup('粘贴图片链接（https://…）', c.POPUP_TYPE.INPUT, '');
+            if (typeof url !== 'string' || !url.trim()) return;
+            if (!/^https?:\/\//i.test(url.trim())) return toastr.warning('链接要以 http 开头');
+            setIcon(url.trim());
+        }),
+        el('button', '默认图标', '', () => setIcon('')),
+        file);
+    box.hidden = true;
+    return box;
 }
 
 function renderSets(tags) {
@@ -575,27 +712,29 @@ function build() {
         query.value = '';
         render();
     };
-    const bar = row('sn-bar sn-title', el('b', '分支速览'), el('button', '搜索', '', toggleSearch), el('button', '✕', '', () => dlg.close()));
+    const bar = row('sn-bar sn-title', el('b', '分支速览'), el('button', '搜索', '', toggleSearch), el('button', '设置', '', () => { settings.hidden = !settings.hidden; }), el('button', '✕', '', () => dlg.close()));
     draggable(bar);
+    const settings = buildSettings();
     dlg.append(
         bar,
+        settings,
         searchRow,
-        row('sn-bar sn-tools',
+        row('sn-bar sn-tabs', ...['本楼', '全部楼层', '全局收藏'].map((t, n) => el('button', t, '', () => setScope(n)))),
+        (filterRow = row('sn-bar sn-tools',
             chip('收藏', onlyStar),
-            chip('全局', onlyGlobal, () => picked.clear()),
-            chip('废稿', onlyTrash),
             chip('未看', onlyNew),
-            chip('全部楼层', allFloors, () => picked.clear()),
-            (allBtn = el('button', '全选', '', () => {
+            chip('废稿', onlyTrash),
+            (allBtn = el('button', '全选', 'sn-all', () => {
                 const all = queue.every(it => picked.has(posOf(it)));
                 for (const it of queue) all ? picked.delete(posOf(it)) : picked.add(posOf(it));
                 render();
-            })),
+            })))),
+        setBar,
+        list,
+        row('sn-bar sn-foot',
             el('button', '顶部', '', () => { list.scrollTop = 0; }),
             el('button', '当前', '', () => showCurrent()),
             el('button', '底部', '', toBottom)),
-        setBar,
-        list,
         actions);
     list.onscroll = () => { if (list.scrollTop + list.clientHeight > list.scrollHeight - 600) loadMore(); };
     document.body.append(dlg);
@@ -608,6 +747,8 @@ function openPanel() {
     searchRow.hidden = true;
     onlyStar.checked = onlyNew.checked = onlyTrash.checked = onlyGlobal.checked = allFloors.checked = false;
     dlg.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', false));
+    markScope(0);
+    dlg.querySelector('.sn-settings').hidden = true;
     dlg.showModal();
     dlg.focus();
     if (pos) place(pos.x, pos.y);
@@ -619,6 +760,7 @@ function openPanel() {
 
 jQuery(() => {
     build();
+    buildFab();
     // 打开聊天时就迁移旧记录，免得先改了正文
     const c = ctx();
     const migrate = () => { if (ctx().chat?.length) entries(true); };
