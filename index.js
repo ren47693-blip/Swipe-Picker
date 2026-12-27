@@ -306,9 +306,28 @@ function starPicked() {
 }
 
 // 合集就是给勾选的分支统一加一个 #名字
+// 列出已有合集让人点选；返回名字，新建返回 ''，取消返回 null
+function pickSet(names) {
+    return new Promise(done => {
+        const box = el('dialog', '', 'sn-pick-set');
+        let result = null;
+        const choose = value => { result = value; box.close(); };
+        box.append(el('b', '加入哪个合集？'),
+            ...names.map(n => el('button', n, '', () => choose(n))),
+            el('button', '＋ 新建合集', '', () => choose('')),
+            el('button', '取消', '', () => choose(null)));
+        box.onclose = () => { box.remove(); done(result); };
+        document.body.append(box);
+        box.showModal();
+    });
+}
+
 async function addToSet() {
     const c = ctx();
-    const value = await c.callGenericPopup('合集名字', c.POPUP_TYPE.INPUT, '');
+    const names = [...new Set(Object.values(notes()).flatMap(tagsOf))].map(t => t.slice(1));
+    let value = names.length ? await pickSet(names) : '';
+    if (value === null) return;
+    if (value === '') value = await c.callGenericPopup('新合集名字', c.POPUP_TYPE.INPUT, '');
     const tag = typeof value === 'string' && value.replace(/[\s#]+/g, '');
     if (!tag) return;
     for (const it of chosenItems()) {
